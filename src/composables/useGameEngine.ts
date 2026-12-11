@@ -3,15 +3,28 @@ import { ref, watch } from 'vue'
 import type { Crop, Field, Product, Facility, Task } from '../types'
 import db from '../data/db.json'
 
-const savedMonth = localStorage.getItem('fs25_currentMonth')
-const savedTasks = localStorage.getItem('fs25_tasks')
-const savedFields = localStorage.getItem('fs25_fields')
-const savedFacilities = localStorage.getItem('fs25_facilities')
-const savedCrops = localStorage.getItem('fs25_crops')
-const savedProducts = localStorage.getItem('fs25_products')
-const savedWatchedPrices = localStorage.getItem('fs25_watched_prices')
-const savedClearedWindows = localStorage.getItem('fs25_cleared_price_windows')
+const DATA_VERSION = 1 // 每次改 db.json 就 +1
 
+const load = <T,>(key: string, fallback: T): T => {
+    try {
+        const raw = localStorage.getItem(key)
+        return raw ? (JSON.parse(raw) as T) : fallback
+    } catch {
+        return fallback
+    }
+}
+
+// 保留使用者的修改與自訂項目，並補上 db.json 新增的項目
+const mergeById = <T extends { id: string }>(defaults: T[], saved: T[] | null): T[] => {
+    if (!saved) return defaults
+    const savedIds = new Set(saved.map(x => x.id))
+    return [...saved, ...defaults.filter(d => !savedIds.has(d.id))]
+}
+
+const isNewDataVersion = load<number>('fs25_data_version', 0) < DATA_VERSION
+localStorage.setItem('fs25_data_version', String(DATA_VERSION))
+
+const savedTasks = localStorage.getItem('fs25_tasks')
 const formatFields = (raw: any[]): Field[] => (raw || []).map(f => ({
     id: f.id,
     name: f.name,
@@ -43,14 +56,18 @@ const formatProducts = (raw: any[]): Product[] => (raw || []).map(p => ({
     highPriceMonths: p.highPriceMonths || []
 }))
 
-const currentMonth = ref(savedMonth ? parseInt(savedMonth) : 8)
-const fields = ref<Field[]>(savedFields ? formatFields(JSON.parse(savedFields)) : formatFields(db.fields || []))
-const facilities = ref<Facility[]>(savedFacilities ? JSON.parse(savedFacilities) : (db.facilities as Facility[]))
-const crops = ref<Crop[]>(savedCrops ? JSON.parse(savedCrops) : formatCrops(db.crops || []))
-const products = ref<Product[]>(savedProducts ? JSON.parse(savedProducts) : formatProducts(db.products || []))
-const tasks = ref<Task[]>(savedTasks ? JSON.parse(savedTasks) : [])
-const watchedPriceIds = ref<string[]>(savedWatchedPrices ? JSON.parse(savedWatchedPrices) : [])
-const clearedPriceWindows = ref<string[]>(savedClearedWindows ? JSON.parse(savedClearedWindows) : [])
+const savedCrops = load<any[] | null>('fs25_crops', null)
+const savedProducts = load<any[] | null>('fs25_products', null)
+const savedFacilities = load<Facility[] | null>('fs25_facilities', null)
+
+const currentMonth = ref(load<number>('fs25_currentMonth', 8))
+const fields = ref<Field[]>(formatFields(load<any[]>('fs25_fields', db.fields || [])))
+const facilities = ref<Facility[]>(isNewDataVersion ? mergeById(db.facilities as Facility[], savedFacilities) : (savedFacilities ?? (db.facilities as Facility[])))
+const crops = ref<Crop[]>(formatCrops(isNewDataVersion ? mergeById(db.crops as any[], savedCrops) : (savedCrops ?? db.crops)))
+const products = ref<Product[]>(formatProducts(isNewDataVersion ? mergeById(db.products as any[], savedProducts) : (savedProducts ?? db.products)))
+const tasks = ref<Task[]>(load<Task[]>('fs25_tasks', []))
+const watchedPriceIds = ref<string[]>(load<string[]>('fs25_watched_prices', []))
+const clearedPriceWindows = ref<string[]>(load<string[]>('fs25_cleared_price_windows', []))
 
 export function useGameEngine() {
     const nextMonth = () => { currentMonth.value = currentMonth.value === 12 ? 1 : currentMonth.value + 1 }
@@ -97,8 +114,13 @@ export function useGameEngine() {
             tasks.value.filter(t => t.month === month && t.isCompleted && !t.id.startsWith('sow') && !t.id.startsWith('fertilize') && !t.id.startsWith('harvest_') && !t.id.startsWith('green_')).map(t => t.id)
         )
 
-        // 1. 農田提醒
+        // 1. 農田提醒（合併田只產生一組任務）
+        const seenGroups = new Set<string>()
         fields.value.forEach(field => {
+            if (field.mergedGroupId) {
+                if (seenGroups.has(field.mergedGroupId)) return
+                seenGroups.add(field.mergedGroupId)
+            }
             if (!field.currentCropId) return
             const crop = crops.value.find(c => c.id === field.currentCropId)
             if (!crop) return
@@ -461,10 +483,28 @@ export function useGameEngine() {
         return newId
     }
     const removeProduct = (id: string, isCrop: boolean) => {
-        if (isCrop) crops.value = crops.value.filter(c => c.id !== id)
-        else products.value = products.value.filter(p => p.id !== id)
+        if (isCrop) {
+            crops.value = crops.value.filter(c => c.id !== id)
+            fields.value.forEach(f => {
+                if (f.currentCropId === id) { f.currentCropId = null; f.rotationCropId = null }
+                if (f.rotationCropId === id) f.rotationCropId = null
+            })
+        } else {
+            products.value = products.value.filter(p => p.id !== id)
+            facilities.value.forEach(fac => {
+                fac.activeProductIds = (fac.activeProductIds || []).filter(pid => pid !== id)
+                fac.supportedProductIds = (fac.supportedProductIds || []).filter(pid => pid !== id)
+            })
+        }
+        watchedPriceIds.value = watchedPriceIds.value.filter(x => x !== id)
     }
-    const resetData = () => { localStorage.clear(); location.reload() }
+    const resetData = () => {
+        if (!confirm('確定要清除所有農務資料並恢復預設嗎？這個動作無法復原。')) return
+        Object.keys(localStorage)
+            .filter(k => k.startsWith('fs25_'))
+            .forEach(k => localStorage.removeItem(k))
+        location.reload()
+    }
 
     return {
         currentMonth, tasks, fields, facilities, crops, products, watchedPriceIds, clearedPriceWindows,
