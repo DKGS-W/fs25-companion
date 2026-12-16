@@ -239,10 +239,17 @@ const toggleMergeField = (targetFieldId: string, baseFieldId: string) => {
       remaining.forEach(f => { f.mergedGroupId = null })
     }
   } else {
-    target.mergedGroupId = base.mergedGroupId
-    target.currentCropId = base.currentCropId
-    target.rotationCropId = base.rotationCropId
-    target.state = base.state
+    Object.assign(target, {
+      mergedGroupId: base.mergedGroupId,
+      currentCropId: base.currentCropId,
+      rotationCropId: base.rotationCropId,
+      plantedCropId: base.plantedCropId,
+      state: base.state,
+      plantedMonth: base.plantedMonth,
+      lastFertilizedMonth: base.lastFertilizedMonth,
+      harvestedMonth: base.harvestedMonth,
+      enableGreenManure: base.enableGreenManure
+    })
   }
 }
 </script>

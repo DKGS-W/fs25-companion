@@ -108,7 +108,7 @@ const getTaskColor = (type: string) => {
             <div class="flex items-center gap-2">
               <!-- 播種任務專屬：帶肥播種按鈕 (自動跳過第 1 次施肥) -->
               <button 
-                v-if="task.type === 'sow'"
+                v-if="task.type === 'sow' && !task.id.startsWith('green_')"
                 @click.stop="sowWithFertilizer(task.id)"
                 class="px-2.5 py-1.5 rounded-lg text-xs font-black bg-emerald-100 hover:bg-emerald-200 text-emerald-800 active:scale-90 transition-all whitespace-nowrap shadow-xs flex items-center gap-1"
                 title="使用附帶施肥箱的播種機作業，播種並自動完成第 1 次施肥"
